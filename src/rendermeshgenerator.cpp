@@ -23,6 +23,7 @@
 #include <AutoRemesher/AutoRemesher>
 #include <QDebug>
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <limits>
 
@@ -35,6 +36,12 @@ void RenderMeshGenerator::process()
 
 void RenderMeshGenerator::calculateNormalizedFactors(const std::vector<AutoRemesher::Vector3>& vertices, AutoRemesher::Vector3* origin, double* maxLength)
 {
+    if (vertices.empty()) {
+        *origin = AutoRemesher::Vector3();
+        *maxLength = 1.0;
+        return;
+    }
+
     double minX = std::numeric_limits<double>::max();
     double maxX = std::numeric_limits<double>::lowest();
     double minY = std::numeric_limits<double>::max();
@@ -65,6 +72,8 @@ void RenderMeshGenerator::calculateNormalizedFactors(const std::vector<AutoRemes
         *maxLength = length[1];
     if (length[2] > *maxLength)
         *maxLength = length[2];
+    if (*maxLength <= 0.0 || !std::isfinite(*maxLength))
+        *maxLength = 1.0;
     *origin = {
         (maxX + minX) * 0.5,
         (maxY + minY) * 0.5,
@@ -99,11 +108,16 @@ void RenderMeshGenerator::generate()
         return;
     }
 
+    const auto isRenderableFace = [sourceVertexCount](const std::vector<size_t>& face) {
+        return face.size() >= 3 && std::all_of(face.begin(), face.end(), [sourceVertexCount](size_t index) {
+            return index < sourceVertexCount;
+        });
+    };
     std::vector<AutoRemesher::Vector3> vertexNormals(sourceVertexCount);
     size_t triangleIndexCount = 0;
     size_t edgeIndexCount = 0;
     for (const auto& sourceFace : *m_faces) {
-        if (sourceFace.size() < 3)
+        if (!isRenderableFace(sourceFace))
             continue;
 
         AutoRemesher::Vector3 center;
@@ -165,7 +179,7 @@ void RenderMeshGenerator::generate()
     std::vector<uint64_t> edgeKeys;
     edgeKeys.reserve(edgeIndexCount / 2);
     for (const auto& sourceFace : *m_faces) {
-        if (sourceFace.size() < 3)
+        if (!isRenderableFace(sourceFace))
             continue;
         const uint32_t first = (uint32_t)sourceFace[0];
         for (size_t j = 1; j + 1 < sourceFace.size(); ++j) {

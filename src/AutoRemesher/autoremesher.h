@@ -241,7 +241,7 @@ private:
 
     static double calculateAverageEdgeLength(const std::vector<Vector3>& vertices,
         const std::vector<std::vector<size_t>>& faces);
-    void initializeVoxelSize();
+    bool initializeVoxelSize();
     static bool decimateIfTooDense(std::vector<Vector3>& vertices,
         std::vector<std::vector<size_t>>& triangles,
         double voxelSize,

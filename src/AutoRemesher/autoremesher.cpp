@@ -154,14 +154,19 @@ double AutoRemesher::calculateAverageEdgeLength(const std::vector<Vector3>& vert
     return sumOfLength / edgeCount;
 }
 
-void AutoRemesher::initializeVoxelSize()
+bool AutoRemesher::initializeVoxelSize()
 {
     double area = calculateMeshArea(m_vertices, m_triangles);
+    if (area <= std::numeric_limits<double>::epsilon() || !std::isfinite(area))
+        return false;
     double triangleArea = area / m_targetTriangleCount;
     m_voxelSize = std::sqrt(triangleArea / (0.86602540378 * 0.5));
+    if (m_voxelSize <= 0.0 || !std::isfinite(m_voxelSize))
+        return false;
 #if AUTO_REMESHER_DEBUG
     std::cerr << "Area: " << area << " voxelSize: " << m_voxelSize << std::endl;
 #endif
+    return true;
 }
 
 double AutoRemesher::calculateMeshArea(const std::vector<Vector3>& vertices,
@@ -556,6 +561,18 @@ bool AutoRemesher::remesh()
         invalidInputReason = "input mesh has no triangles";
     else if (0 == m_targetTriangleCount)
         invalidInputReason = "target triangle count must be greater than zero";
+    else {
+        for (const auto& triangle : m_triangles) {
+            if (triangle.size() != 3) {
+                invalidInputReason = "input mesh must contain triangles only";
+                break;
+            }
+            if (triangle[0] >= m_vertices.size() || triangle[1] >= m_vertices.size() || triangle[2] >= m_vertices.size()) {
+                invalidInputReason = "input mesh contains an invalid vertex index";
+                break;
+            }
+        }
+    }
     if (nullptr != invalidInputReason) {
         std::cerr << "Invalid remesh input: " << invalidInputReason << std::endl;
         if (nullptr != m_progressHandler)
@@ -569,7 +586,11 @@ bool AutoRemesher::remesh()
     if (nullptr != m_progressHandler)
         m_progressHandler(m_tag, 0.0f, "Computing voxel size");
     auto t_voxelStart = std::chrono::high_resolution_clock::now();
-    initializeVoxelSize();
+    if (!initializeVoxelSize()) {
+        if (nullptr != m_progressHandler)
+            m_progressHandler(m_tag, 1.0, "Invalid mesh area");
+        return false;
+    }
     auto t_voxelEnd = std::chrono::high_resolution_clock::now();
 
     if (nullptr != m_progressHandler)
