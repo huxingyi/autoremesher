@@ -45,9 +45,12 @@
 #include <QVBoxLayout>
 #include <cmath>
 #include <iostream>
-#ifdef Q_OS_WIN32
+#if defined(Q_OS_WIN32) && QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
 #include <QWinTaskbarButton>
 #include <QWinTaskbarProgress>
+#elif defined(Q_OS_WIN32)
+#include <QWindow>
+#include <shobjidl.h>
 #endif
 #include "aboutwidget.h"
 #include "floatnumberwidget.h"
@@ -127,7 +130,7 @@ MainWindow::MainWindow()
 
     g_windows.insert({ this, QUuid::createUuid() });
 
-#ifdef Q_OS_WIN32
+#if defined(Q_OS_WIN32) && QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
     m_taskbarButton = new QWinTaskbarButton(this);
 #endif
 
@@ -195,7 +198,7 @@ MainWindow::MainWindow()
     containerWidget->setModelWidget(m_modelRenderWidget);
 
     // ============================================================
-    // PREVIEW BUTTONS — [source] [isotropic] [param] [remesh]
+    // PREVIEW BUTTONS — [source] [decimated] [isotropic] [param] [remesh]
     // (placed in the right sidebar layout below)
     // ============================================================
 
@@ -208,7 +211,7 @@ MainWindow::MainWindow()
             "  background-color: #aaebc4;"
             "  border: 1px solid #2a2a2a;"
             "  border-radius: 3px;"
-            "  padding: 0 10px;"
+            "  padding: 0 6px;"
             "  font-size: 11px;"
             "}"
             "QPushButton:hover {"
@@ -238,16 +241,19 @@ MainWindow::MainWindow()
     };
 
     m_previewSourceButton = makePreviewButton(tr("Source"));
+    m_previewDecimateButton = makePreviewButton(tr("Decimated"));
     m_previewIsotropicButton = makePreviewButton(tr("Isotropic"));
     m_previewParamButton = makePreviewButton(tr("Param"));
     m_previewRemeshButton = makePreviewButton(tr("Remeshed"));
 
     m_previewSourceButton->setEnabled(false);
+    m_previewDecimateButton->setEnabled(false);
     m_previewIsotropicButton->setEnabled(false);
     m_previewParamButton->setEnabled(false);
     m_previewRemeshButton->setEnabled(false);
 
     connect(m_previewSourceButton, &QPushButton::clicked, this, &MainWindow::switchToSourceView);
+    connect(m_previewDecimateButton, &QPushButton::clicked, this, &MainWindow::switchToDecimateView);
     connect(m_previewIsotropicButton, &QPushButton::clicked, this, &MainWindow::switchToIsotropicView);
     connect(m_previewParamButton, &QPushButton::clicked, this, &MainWindow::switchToParamView);
     connect(m_previewRemeshButton, &QPushButton::clicked, this, &MainWindow::switchToRemeshView);
@@ -314,7 +320,6 @@ MainWindow::MainWindow()
     m_targetQuadCountWidget->setItemName(tr("Target Quads"));
     m_targetQuadCountWidget->setRange(1000, 1000000);
     m_targetQuadCountWidget->setValue(m_targetQuadCount);
-    m_targetQuadCountWidget->setSuffix(tr(" quads"));
     connect(m_targetQuadCountWidget, &IntNumberWidget::valueChanged, [=](int value) {
         m_targetQuadCount = value;
     });
@@ -379,6 +384,13 @@ MainWindow::MainWindow()
     m_vertexCountLabel->setStyleSheet("color: #ffffff; font-size: 11px; padding: 2px 0;");
     m_vertexCountLabel->hide();
 
+    // The 2px bar alone cannot say which of the twenty odd steps is running, and
+    // the longer ones take seconds, so name the step next to the percentage.
+    m_progressStatusLabel = new QLabel(this);
+    m_progressStatusLabel->setStyleSheet("color: #9a9a9a; font-size: 11px; padding: 2px 0;");
+    m_progressStatusLabel->setWordWrap(true);
+    m_progressStatusLabel->hide();
+
     // Toolbar rows at bottom
     QHBoxLayout* toolbarLayout = new QHBoxLayout;
     toolbarLayout->setSpacing(4);
@@ -395,6 +407,7 @@ MainWindow::MainWindow()
 
     controlsLayout->addStretch();
 
+    controlsLayout->addWidget(m_progressStatusLabel);
     controlsLayout->addWidget(m_quadCountLabel);
     controlsLayout->addWidget(m_nonQuadCountLabel);
     controlsLayout->addWidget(m_vertexCountLabel);
@@ -404,6 +417,7 @@ MainWindow::MainWindow()
     QHBoxLayout* previewButtonsLayout = new QHBoxLayout;
     previewButtonsLayout->setSpacing(4);
     previewButtonsLayout->addWidget(m_previewSourceButton);
+    previewButtonsLayout->addWidget(m_previewDecimateButton);
     previewButtonsLayout->addWidget(m_previewIsotropicButton);
     previewButtonsLayout->addWidget(m_previewParamButton);
     previewButtonsLayout->addWidget(m_previewRemeshButton);
@@ -411,7 +425,7 @@ MainWindow::MainWindow()
 
     QWidget* controlsPanel = new QWidget;
     controlsPanel->setLayout(controlsLayout);
-    controlsPanel->setFixedWidth(300);
+    controlsPanel->setFixedWidth(400);
     controlsPanel->setObjectName("controlsPanel");
     controlsPanel->setStyleSheet(
         "#controlsPanel {"
@@ -488,6 +502,7 @@ void MainWindow::updateButtonStates()
             m_regenerateButton->hide();
         }
         m_progressBar->hide();
+        m_progressStatusLabel->hide();
     } else {
         m_loadModelButton->setEnabled(false);
         m_saveMeshButton->hide();
@@ -503,6 +518,7 @@ void MainWindow::updateButtonStates()
 
     // Update preview button availability
     m_previewSourceButton->setEnabled(m_sourceRenderMesh != nullptr);
+    m_previewDecimateButton->setEnabled(m_decimatedRenderMesh != nullptr);
     m_previewIsotropicButton->setEnabled(m_isotropicRenderMesh != nullptr);
     m_previewParamButton->setEnabled(m_paramRenderMesh != nullptr);
     m_previewRemeshButton->setEnabled(m_remeshRenderMesh != nullptr);
@@ -602,12 +618,16 @@ bool MainWindow::loadObj(const QString& filename)
     // Reset preview state only after confirming the replacement mesh is valid.
     delete m_sourceRenderMesh;
     m_sourceRenderMesh = nullptr;
+    delete m_decimatedRenderMesh;
+    m_decimatedRenderMesh = nullptr;
     delete m_isotropicRenderMesh;
     m_isotropicRenderMesh = nullptr;
     delete m_paramRenderMesh;
     m_paramRenderMesh = nullptr;
     delete m_remeshRenderMesh;
     m_remeshRenderMesh = nullptr;
+    m_decimatedVertices.clear();
+    m_decimatedTriangles.clear();
     m_isotropicVertices.clear();
     m_isotropicTriangles.clear();
     m_isotropicTriangleUvs.clear();
@@ -621,6 +641,7 @@ bool MainWindow::loadObj(const QString& filename)
     m_remeshedQuads = nullptr;
     m_previewMode = PreviewSource;
     m_previewSourceButton->setChecked(false);
+    m_previewDecimateButton->setChecked(false);
     m_previewIsotropicButton->setChecked(false);
     m_previewParamButton->setChecked(false);
     m_previewRemeshButton->setChecked(false);
@@ -718,6 +739,7 @@ void MainWindow::switchToSourceView()
 {
     m_previewMode = PreviewSource;
     m_previewSourceButton->setChecked(true);
+    m_previewDecimateButton->setChecked(false);
     m_previewIsotropicButton->setChecked(false);
     m_previewParamButton->setChecked(false);
     m_previewRemeshButton->setChecked(false);
@@ -725,10 +747,23 @@ void MainWindow::switchToSourceView()
         m_modelRenderWidget->updateMesh(new ModelShaderMesh(*m_sourceRenderMesh));
 }
 
+void MainWindow::switchToDecimateView()
+{
+    m_previewMode = PreviewDecimate;
+    m_previewSourceButton->setChecked(false);
+    m_previewDecimateButton->setChecked(true);
+    m_previewIsotropicButton->setChecked(false);
+    m_previewParamButton->setChecked(false);
+    m_previewRemeshButton->setChecked(false);
+    if (m_decimatedRenderMesh)
+        m_modelRenderWidget->updateMesh(new ModelShaderMesh(*m_decimatedRenderMesh));
+}
+
 void MainWindow::switchToIsotropicView()
 {
     m_previewMode = PreviewIsotropic;
     m_previewSourceButton->setChecked(false);
+    m_previewDecimateButton->setChecked(false);
     m_previewIsotropicButton->setChecked(true);
     m_previewParamButton->setChecked(false);
     m_previewRemeshButton->setChecked(false);
@@ -740,6 +775,7 @@ void MainWindow::switchToParamView()
 {
     m_previewMode = PreviewParam;
     m_previewSourceButton->setChecked(false);
+    m_previewDecimateButton->setChecked(false);
     m_previewIsotropicButton->setChecked(false);
     m_previewParamButton->setChecked(true);
     m_previewRemeshButton->setChecked(false);
@@ -751,6 +787,7 @@ void MainWindow::switchToRemeshView()
 {
     m_previewMode = PreviewRemesh;
     m_previewSourceButton->setChecked(false);
+    m_previewDecimateButton->setChecked(false);
     m_previewIsotropicButton->setChecked(false);
     m_previewParamButton->setChecked(false);
     m_previewRemeshButton->setChecked(true);
@@ -760,24 +797,49 @@ void MainWindow::switchToRemeshView()
 
 void MainWindow::updateProgress(float progress)
 {
-#ifdef Q_OS_WIN32
+#if defined(Q_OS_WIN32) && QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
     m_taskbarButton->progress()->setValue((int)(progress * 100));
+#elif defined(Q_OS_WIN32)
+    if (nullptr != m_taskbarList) {
+        QWindow* handle = windowHandle();
+        if (nullptr != handle) {
+            HWND hwnd = reinterpret_cast<HWND>(handle->winId());
+            if (progress >= 1.0f) {
+                m_taskbarList->SetProgressState(hwnd, TBPF_NOPROGRESS);
+            } else {
+                m_taskbarList->SetProgressState(hwnd, TBPF_NORMAL);
+                m_taskbarList->SetProgressValue(hwnd, static_cast<ULONGLONG>(progress * 1000), 1000);
+            }
+        }
+    }
 #endif
 }
 
 void MainWindow::updateProgressDetailed(float progress, const QString& status)
 {
-    m_progressBar->setValue((int)(progress * 100));
+    const int percent = (int)(progress * 100);
+    m_progressBar->setValue(percent);
     m_progressBar->show();
+    m_progressStatusLabel->setText(status.isEmpty()
+            ? QString("%1%").arg(percent)
+            : QString("%1%  %2").arg(percent).arg(status));
+    m_progressStatusLabel->show();
 }
 
 MainWindow::~MainWindow()
 {
     g_windows.erase(this);
     delete m_sourceRenderMesh;
+    delete m_decimatedRenderMesh;
     delete m_isotropicRenderMesh;
     delete m_paramRenderMesh;
     delete m_remeshRenderMesh;
+#if defined(Q_OS_WIN32) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    if (nullptr != m_taskbarList) {
+        m_taskbarList->Release();
+        m_taskbarList = nullptr;
+    }
+#endif
 }
 
 ModelShaderWidget* MainWindow::modelRenderWidget() const
@@ -866,9 +928,19 @@ void MainWindow::showAbout()
 
 void MainWindow::showEvent(QShowEvent* event)
 {
-#ifdef Q_OS_WIN32
+#if defined(Q_OS_WIN32) && QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
     m_taskbarButton->setWindow(windowHandle());
     m_taskbarButton->progress()->setVisible(true);
+#elif defined(Q_OS_WIN32)
+    if (nullptr == m_taskbarList) {
+        if (SUCCEEDED(CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER,
+                IID_ITaskbarList3, reinterpret_cast<void**>(&m_taskbarList)))) {
+            if (FAILED(m_taskbarList->HrInit())) {
+                m_taskbarList->Release();
+                m_taskbarList = nullptr;
+            }
+        }
+    }
 #endif
 
     event->accept();
@@ -947,6 +1019,7 @@ void MainWindow::renderMeshReady()
         m_sourceRenderMesh = new ModelShaderMesh(*renderMesh);
         m_previewMode = PreviewSource;
         m_previewSourceButton->setChecked(true);
+        m_previewDecimateButton->setChecked(false);
         m_previewIsotropicButton->setChecked(false);
         m_previewParamButton->setChecked(false);
         m_previewRemeshButton->setChecked(false);
@@ -973,6 +1046,7 @@ void MainWindow::generatePreviewMeshes()
 
     QThread* thread = new QThread;
     m_previewMeshGenerator = new PreviewMeshGenerator(
+        m_decimatedVertices, m_decimatedTriangles,
         m_isotropicVertices, m_isotropicTriangles, m_isotropicTriangleUvs,
         m_isotropicOriginalTriangleUvs,
         m_isotropicSingularVertices, m_isotropicExtractedConnections,
@@ -987,6 +1061,9 @@ void MainWindow::generatePreviewMeshes()
 
 void MainWindow::previewMeshesReady()
 {
+    delete m_decimatedRenderMesh;
+    m_decimatedRenderMesh = m_previewMeshGenerator->takeDecimatedMesh();
+
     delete m_isotropicRenderMesh;
     m_isotropicRenderMesh = m_previewMeshGenerator->takeIsotropicMesh();
 
@@ -997,6 +1074,7 @@ void MainWindow::previewMeshesReady()
     m_previewMeshGenerator = nullptr;
 
     // Enable preview buttons
+    m_previewDecimateButton->setEnabled(nullptr != m_decimatedRenderMesh);
     m_previewIsotropicButton->setEnabled(true);
     m_previewParamButton->setEnabled(true);
     m_previewRemeshButton->setEnabled(true);
@@ -1004,6 +1082,7 @@ void MainWindow::previewMeshesReady()
     // Show the remesh result by default (master copy stays in m_remeshRenderMesh)
     m_previewMode = PreviewRemesh;
     m_previewSourceButton->setChecked(false);
+    m_previewDecimateButton->setChecked(false);
     m_previewIsotropicButton->setChecked(false);
     m_previewParamButton->setChecked(false);
     m_previewRemeshButton->setChecked(true);
@@ -1102,6 +1181,8 @@ void MainWindow::generateQuadMesh()
 
     m_progressBar->setValue(0);
     m_progressBar->show();
+    m_progressStatusLabel->setText(tr("0%  Initializing"));
+    m_progressStatusLabel->show();
 
     QThread* thread = new QThread;
 
@@ -1142,6 +1223,8 @@ void MainWindow::quadMeshReady()
     m_inProgress = false;
 
     // Capture intermediate isotropic mesh data for preview overlays
+    m_decimatedVertices = m_quadMeshGenerator->decimatedVertices();
+    m_decimatedTriangles = m_quadMeshGenerator->decimatedTriangles();
     m_isotropicVertices = m_quadMeshGenerator->isotropicVertices();
     m_isotropicTriangles = m_quadMeshGenerator->isotropicTriangles();
     m_isotropicTriangleUvs = m_quadMeshGenerator->isotropicTriangleUvs();

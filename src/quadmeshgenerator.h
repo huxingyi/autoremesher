@@ -25,6 +25,7 @@
 #include <AutoRemesher/Vector2>
 #include <QObject>
 #include <cstdint>
+#include <memory>
 #include <utility>
 
 class QuadMeshGenerator : public QObject {
@@ -47,13 +48,6 @@ public:
     {
     }
 
-    ~QuadMeshGenerator()
-    {
-        delete m_remeshedVertices;
-        delete m_remeshedQuads;
-        delete m_autoRemesher;
-    }
-
     void setParameters(const Parameters& parameters)
     {
         m_parameters = parameters;
@@ -61,16 +55,27 @@ public:
 
     std::vector<AutoRemesher::Vector3>* takeRemeshedVertices()
     {
-        std::vector<AutoRemesher::Vector3>* remeshedVertices = m_remeshedVertices;
-        m_remeshedVertices = nullptr;
-        return remeshedVertices;
+        return m_remeshedVertices.release();
     }
 
     std::vector<std::vector<size_t>>* takeRemeshedQuads()
     {
-        std::vector<std::vector<size_t>>* remeshedQuads = m_remeshedQuads;
-        m_remeshedQuads = nullptr;
-        return remeshedQuads;
+        return m_remeshedQuads.release();
+    }
+
+    const std::vector<AutoRemesher::Vector3>& decimatedVertices() const
+    {
+        return m_decimatedVertices;
+    }
+
+    const std::vector<std::vector<size_t>>& decimatedTriangles() const
+    {
+        return m_decimatedTriangles;
+    }
+
+    bool decimated() const
+    {
+        return m_decimated;
     }
 
     const std::vector<AutoRemesher::Vector3>& isotropicVertices() const
@@ -109,6 +114,7 @@ public:
     }
 
     void generate();
+    void printProgress(float progress, const QString& status);
     void emitProgress(float progress);
     void emitProgress(float progress, const QString& status);
 
@@ -121,10 +127,17 @@ public slots:
     void process();
 
 private:
+    // The pipeline now reports many times per whole percent, so the console line
+    // is only reprinted when the percentage or the step actually changes.
+    int m_lastPrintedPercent = -1;
+    QString m_lastPrintedStatus;
     std::vector<AutoRemesher::Vector3> m_vertices;
     std::vector<std::vector<size_t>> m_triangles;
-    std::vector<AutoRemesher::Vector3>* m_remeshedVertices = nullptr;
-    std::vector<std::vector<size_t>>* m_remeshedQuads = nullptr;
+    std::unique_ptr<std::vector<AutoRemesher::Vector3>> m_remeshedVertices;
+    std::unique_ptr<std::vector<std::vector<size_t>>> m_remeshedQuads;
+    std::vector<AutoRemesher::Vector3> m_decimatedVertices;
+    std::vector<std::vector<size_t>> m_decimatedTriangles;
+    bool m_decimated = false;
     std::vector<AutoRemesher::Vector3> m_isotropicVertices;
     std::vector<std::vector<size_t>> m_isotropicTriangles;
     std::vector<std::vector<AutoRemesher::Vector2>> m_isotropicTriangleUvs;
@@ -132,7 +145,7 @@ private:
     std::vector<uint8_t> m_isotropicExtractedConnectionMoved;
     std::vector<AutoRemesher::Vector3> m_isotropicSingularVertices;
     std::vector<std::pair<AutoRemesher::Vector3, AutoRemesher::Vector3>> m_isotropicExtractedConnections;
-    AutoRemesher::AutoRemesher* m_autoRemesher = nullptr;
+    std::unique_ptr<AutoRemesher::AutoRemesher> m_autoRemesher;
     Parameters m_parameters;
 };
 

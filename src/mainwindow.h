@@ -43,8 +43,10 @@ class FloatNumberWidget;
 class IntNumberWidget;
 class QLabel;
 class QCheckBox;
-#ifdef Q_OS_WIN32
+#if defined(Q_OS_WIN32) && QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
 class QWinTaskbarButton;
+#elif defined(Q_OS_WIN32)
+struct ITaskbarList3;
 #endif
 
 class MainWindow : public QMainWindow {
@@ -52,6 +54,7 @@ class MainWindow : public QMainWindow {
 public:
     enum PreviewMode {
         PreviewSource = 0,
+        PreviewDecimate,
         PreviewIsotropic,
         PreviewParam,
         PreviewRemesh
@@ -104,6 +107,7 @@ private slots:
     void generatePreviewMeshes();
     void previewMeshesReady();
     void switchToSourceView();
+    void switchToDecimateView();
     void switchToIsotropicView();
     void switchToParamView();
     void switchToRemeshView();
@@ -137,6 +141,7 @@ private:
     QPushButton* m_saveMeshButton = nullptr;
     QPushButton* m_regenerateButton = nullptr;
     QPushButton* m_previewSourceButton = nullptr;
+    QPushButton* m_previewDecimateButton = nullptr;
     QPushButton* m_previewIsotropicButton = nullptr;
     QPushButton* m_previewParamButton = nullptr;
     QPushButton* m_previewRemeshButton = nullptr;
@@ -151,10 +156,13 @@ private:
     QLabel* m_quadCountLabel = nullptr;
     QLabel* m_nonQuadCountLabel = nullptr;
     QLabel* m_vertexCountLabel = nullptr;
+    QLabel* m_progressStatusLabel = nullptr;
     QProgressBar* m_progressBar = nullptr;
     QWidget* m_progressContainer = nullptr;
 
     // Intermediate meshes for preview overlays
+    std::vector<AutoRemesher::Vector3> m_decimatedVertices;
+    std::vector<std::vector<size_t>> m_decimatedTriangles;
     std::vector<AutoRemesher::Vector3> m_isotropicVertices;
     std::vector<std::vector<size_t>> m_isotropicTriangles;
     std::vector<std::vector<AutoRemesher::Vector2>> m_isotropicTriangleUvs;
@@ -165,11 +173,14 @@ private:
 
     // Render meshes for each preview mode (owned)
     ModelShaderMesh* m_sourceRenderMesh = nullptr;
+    ModelShaderMesh* m_decimatedRenderMesh = nullptr;
     ModelShaderMesh* m_isotropicRenderMesh = nullptr;
     ModelShaderMesh* m_paramRenderMesh = nullptr;
     ModelShaderMesh* m_remeshRenderMesh = nullptr;
-#ifdef Q_OS_WIN32
+#if defined(Q_OS_WIN32) && QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
     QWinTaskbarButton* m_taskbarButton = nullptr;
+#elif defined(Q_OS_WIN32)
+    ITaskbarList3* m_taskbarList = nullptr;
 #endif
 };
 

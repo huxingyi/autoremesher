@@ -32,22 +32,40 @@ void QuadMeshGenerator::process()
     generate();
 
     auto timeUsed = timer.elapsed();
+    if (nullptr != m_autoRemesher) {
+        for (const auto& line : m_autoRemesher->phaseReport())
+            qDebug().noquote() << "  " << QString::fromStdString(line);
+    }
     qDebug() << "Quad mesh generation took" << timeUsed << "milliseconds";
 
     emit finished();
 }
 
+void QuadMeshGenerator::printProgress(float progress, const QString& status)
+{
+    // Reprint on a new step as well as a new percent: several steps are shorter
+    // than one percent of the run and would otherwise never be named.
+    const int percent = (int)(progress * 100);
+    if (percent == m_lastPrintedPercent && status == m_lastPrintedStatus)
+        return;
+    m_lastPrintedPercent = percent;
+    m_lastPrintedStatus = status;
+    if (status.isEmpty())
+        fprintf(stdout, "%d%% done.\n", percent);
+    else
+        fprintf(stdout, "%d%% done. %s\n", percent, qPrintable(status));
+    fflush(stdout);
+}
+
 void QuadMeshGenerator::emitProgress(float progress)
 {
-    fprintf(stdout, "%d%% done.\n", (int)(progress * 100));
-    fflush(stdout);
+    printProgress(progress, QString());
     emit reportProgress(progress);
 }
 
 void QuadMeshGenerator::emitProgress(float progress, const QString& status)
 {
-    fprintf(stdout, "%d%% done.\n", (int)(progress * 100));
-    fflush(stdout);
+    printProgress(progress, status);
     emit reportProgressDetailed(progress, status);
     emit reportProgress(progress);
 }
@@ -60,8 +78,7 @@ static void reportProgressHandler(void* tag, float progress, const char* status)
 
 void QuadMeshGenerator::generate()
 {
-    delete m_autoRemesher;
-    m_autoRemesher = new AutoRemesher::AutoRemesher(m_vertices, m_triangles);
+    m_autoRemesher = std::make_unique<AutoRemesher::AutoRemesher>(m_vertices, m_triangles);
     if (m_parameters.scaling > 0)
         m_autoRemesher->setScaling(m_parameters.scaling);
     if (m_parameters.targetTriangleCount > 0)
@@ -78,13 +95,14 @@ void QuadMeshGenerator::generate()
         return;
     }
 
-    delete m_remeshedVertices;
-    m_remeshedVertices = new std::vector<AutoRemesher::Vector3>(m_autoRemesher->remeshedVertices());
+    m_remeshedVertices = std::make_unique<std::vector<AutoRemesher::Vector3>>(m_autoRemesher->remeshedVertices());
 
-    delete m_remeshedQuads;
-    m_remeshedQuads = new std::vector<std::vector<size_t>>(m_autoRemesher->remeshedQuads());
+    m_remeshedQuads = std::make_unique<std::vector<std::vector<size_t>>>(m_autoRemesher->remeshedQuads());
 
     // Capture intermediate isotropic mesh data for preview overlays
+    m_decimated = m_autoRemesher->decimated();
+    m_decimatedVertices = m_autoRemesher->decimatedVertices();
+    m_decimatedTriangles = m_autoRemesher->decimatedTriangles();
     m_isotropicVertices = m_autoRemesher->isotropicVertices();
     m_isotropicTriangles = m_autoRemesher->isotropicTriangles();
     m_isotropicTriangleUvs = m_autoRemesher->isotropicTriangleUvs();
