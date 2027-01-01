@@ -2,6 +2,8 @@
 
 AutoRemesher is a cross-platform automatic quad remeshing tool that converts high-polygon meshes into clean quad-based topology. It is built on top of libraries: [Geogram](https://github.com/BrunoLevy/geogram), [libigl](https://github.com/libigl), [isotropicremesher](https://github.com/huxingyi/isotropicremesher) and [others](https://github.com/huxingyi/autoremesher/blob/master/ACKNOWLEDGEMENTS.html).
 
+If you downloaded the executable, jump to [Quick Start](#quick-start) to launch AutoRemesher and remesh a model from Blender.
+
 Buy me a coffee for staying up late coding :-) [![](https://www.paypalobjects.com/en_US/i/btn/btn_donate_SM.gif)](https://www.paypal.com/cgi-bin/webscr?cmd=_donations&business=GHALWLWXYGCU6&item_name=Support+me+coding+in+my+spare+time&currency_code=AUD&source=url)
 
 <img width="3644" height="2202" alt="autoremesher-1 0-screenshot" src="https://github.com/user-attachments/assets/47851f1e-127c-49af-81b7-0c8ac06fb3ad" />
@@ -143,6 +145,17 @@ Download `autoremesher-<version>.AppImage` from [releases](https://github.com/hu
 $ chmod a+x ./autoremesher-<version>.AppImage
 $ ./autoremesher-<version>.AppImage
 ```
+
+#### Remesh a Blender model
+
+AutoRemesher runs as a standalone application and exchanges meshes with Blender through Wavefront OBJ (`.obj`) files.
+
+1. In Blender, choose **File → Export → Wavefront (.obj)** and export your mesh.
+2. Launch AutoRemesher, click **Open**, and select the exported OBJ. Wait for remeshing to finish.
+3. Click **Save** and choose a new filename, such as `model-remeshed.obj`, to preserve the source mesh.
+4. In Blender, choose **File → Import → Wavefront (.obj)** and select the saved file.
+
+To test the round trip, start with a small mesh and check that both **Open** and **Save** offer the `Wavefront (*.obj)` filter. Import the result into a fresh Blender scene and inspect the faces in Edit Mode to confirm the mesh has the new quad topology.
 
 ### Links
 
